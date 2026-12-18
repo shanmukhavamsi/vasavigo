@@ -2,7 +2,7 @@ name: Build Stream Canvas v2.5 Viewer playback fix
 on:
   push:
     branches:
-      - stream-canvas-v2-5-playback-fix
+      - stream-canvas-v2-4-playback-fix
   workflow_dispatch:
 permissions:
   contents: read
