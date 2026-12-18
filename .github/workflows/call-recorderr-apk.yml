@@ -2,7 +2,7 @@ name: Call Recorderr APK
 on:
   workflow_dispatch:
   push:
-    branches: [call-recorderr-apk-2026-12-18, call-recorderr-v2-2026-12-18, call-recorderr-v2-1-2026-12-18, call-recorderr-v2-2-audio-diagnostics-2026-12-18]
+    branches: [call-recorderr-apk-2026-12-18, call-recorderr-v2-2026-12-18, call-recorderr-v2-1-2026-12-18, call-recorderr-v2-2-audio-diagnostics-2026-12-18, call-recorderr-v2-3-voice-popup-2026-12-18]
 jobs:
   apk:
     runs-on: ubuntu-latest
