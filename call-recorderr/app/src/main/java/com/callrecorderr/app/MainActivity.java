@@ -1,32 +1,18 @@
 package com.callrecorderr.app;
 
 import android.Manifest;
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.Intent;
+import android.app.*;
+import android.content.*;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
-import android.media.MediaRecorder;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
-import android.view.Gravity;
-import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
 import androidx.core.content.FileProvider;
 import java.io.File;
 import java.text.SimpleDateFormat;
@@ -34,268 +20,443 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
 
-public class MainActivity extends Activity {
-    private static final int BACK = Color.rgb(10, 18, 35);
-    private static final int PANEL = Color.rgb(27, 41, 63);
-    private static final int GREEN = Color.rgb(65, 223, 173);
-    private static final int WHITE = Color.WHITE;
-    private static final int GRAY = Color.rgb(170, 187, 205);
-    private static final int RED = Color.rgb(255, 108, 121);
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private MediaRecorder recorder;
+public final class MainActivity extends Activity {
+    public static final String ACTION_RECORD_FROM_CALL = "com.callrecorderr.app.RECORD_FROM_CALL";
+    private static final int MIC_REQ=71, PHONE_REQ=72, NOTIF_REQ=73;
+    private static final int BG=0xFF071322, PANEL=0xFF13263A, SURFACE=0xFF1C3348;
+    private static final int TEXT=0xFFF5FEFC, MUTED=0xFFA9BFCC, MINT=0xFF4BE5B2;
+    private static final int BLUE=0xFF52B8ED, RED=0xFFFF657E;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private TextView timer,status,badge,fileCount,overlayHint;
+    private Button recordButton,overlayButton;
+    private Switch callSwitch;
+    private LinearLayout files;
+    private WaveView wave;
+    private boolean pendingCall=false,refreshingSwitch=false,wasRecording=false;
     private MediaPlayer player;
-    private File activeFile;
-    private File playingFile;
-    private long started;
-    private TextView timer;
-    private TextView state;
-    private TextView count;
-    private Button mainButton;
-    private LinearLayout items;
-    private final Runnable tick = new Runnable() {
-        @Override public void run() {
-            if (recorder != null) {
-                timer.setText(duration((SystemClock.elapsedRealtime()-started)/1000));
-                handler.postDelayed(this,250);
+    private File playing;
+    private final Runnable refreshClock = new Runnable(){
+        @Override public void run(){
+            boolean on=RecordingService.recording;
+            if(on && RecordingService.startedAt>0){
+                timer.setText(format((SystemClock.elapsedRealtime()-RecordingService.startedAt)/1000));
+            }else timer.setText("00:00");
+            wave.setActive(on);
+            if(on!=wasRecording){
+                wasRecording=on;syncRecorderUi();loadFiles();
             }
+            handler.postDelayed(this,350);
         }
     };
-    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
-    @Override protected void onCreate(Bundle stateBundle) {
-        super.onCreate(stateBundle);
-        getWindow().setStatusBarColor(BACK);
-        getWindow().setNavigationBarColor(BACK);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BACK);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22),dp(28),dp(22),dp(26));
-        scroll.addView(root);
-        setContentView(scroll);
-        if (Build.VERSION.SDK_INT >= 35) {
-            scroll.setOnApplyWindowInsetsListener((v, insets)->{
-                android.graphics.Insets bar = insets.getInsets(WindowInsets.Type.systemBars());
-                root.setPadding(dp(22),bar.top+dp(18),dp(22),bar.bottom+dp(24));
+    private int dp(int x){return (int)(x*getResources().getDisplayMetrics().density+0.5f);}
+    private GradientDrawable shape(int color,int radius){
+        GradientDrawable d=new GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(radius));return d;
+    }
+    private GradientDrawable gradient(int[] colors,int radius){
+        GradientDrawable g=new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,colors);
+        g.setCornerRadius(dp(radius));return g;
+    }
+    private TextView text(String s,int sp,int color,boolean strong){
+        TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);
+        t.setIncludeFontPadding(true);
+        if(strong)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;
+    }
+    private LinearLayout vertical(){
+        LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;
+    }
+    private LinearLayout horizontal(){
+        LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);return l;
+    }
+    private LinearLayout.LayoutParams margins(int width,int height,int l,int t,int r,int b){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(width,height);
+        p.setMargins(dp(l),dp(t),dp(r),dp(b));return p;
+    }
+    private Button button(String title,int bg,int fg){
+        Button b=new Button(this);
+        b.setText(title);b.setAllCaps(false);b.setTextSize(14);
+        b.setTextColor(fg);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        b.setPadding(dp(10),0,dp(10),0);
+        b.setBackground(shape(bg,14));return b;
+    }
+    private TextView chip(String s,int fg,int bg){
+        TextView c=text(s,11,fg,true);
+        c.setLetterSpacing(0.045f);
+        c.setGravity(Gravity.CENTER);c.setPadding(dp(11),dp(7),dp(11),dp(7));
+        c.setBackground(shape(bg,25));return c;
+    }
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        buildUI();onIntent(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);onIntent(intent);
+    }
+    private void onIntent(Intent intent){
+        if(intent!=null && ACTION_RECORD_FROM_CALL.equals(intent.getAction())){
+            pendingCall=true;
+            intent.setAction(null);
+            handler.postDelayed(this::recordFromCall,150);
+        }
+    }
+    @Override protected void onResume(){
+        super.onResume();syncPermissions();syncRecorderUi();loadFiles();
+        handler.removeCallbacks(refreshClock);handler.post(refreshClock);
+    }
+    @Override protected void onPause(){
+        handler.removeCallbacks(refreshClock);
+        super.onPause();
+    }
+
+    private void buildUI(){
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+        LinearLayout root=vertical();root.setPadding(dp(22),dp(28),dp(22),dp(36));
+        scroll.addView(root);setContentView(scroll);
+        if(Build.VERSION.SDK_INT>=35){
+            scroll.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars());
+                root.setPadding(dp(22),dp(20)+i.top,dp(22),dp(30)+i.bottom);
                 return insets;
             });
         }
-        TextView brand=text("CALL RECORDERR",14,GREEN,true);
-        brand.setLetterSpacing(0.12f);
+        LinearLayout brand=horizontal();
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        brand.addView(logo,new LinearLayout.LayoutParams(dp(51),dp(51)));
+        LinearLayout brandText=vertical();
+        TextView brandName=text("CALL RECORDERR",15,TEXT,true);
+        brandName.setLetterSpacing(0.11f);
+        brandText.addView(brandName);
+        TextView brandSub=text("PERSONAL AUDIO STUDIO",10,MINT,true);
+        brandSub.setLetterSpacing(0.13f);
+        brandText.addView(brandSub);
+        brand.addView(brandText,margins(0,-2,12,0,0,0));
+        ((LinearLayout.LayoutParams)brandText.getLayoutParams()).weight=1;
+        brand.addView(chip("100% OFFLINE",MINT,0xFF143A3B));
         root.addView(brand);
-        TextView heading=text("Record what matters.",28,WHITE,true);
-        heading.setPadding(0,dp(14),0,dp(3));
-        root.addView(heading);
-        TextView detail=text("Private microphone recordings stored on this device.",14,GRAY,false);
-        root.addView(detail);
-        LinearLayout panel=box();
-        LinearLayout.LayoutParams panelParam=new LinearLayout.LayoutParams(-1,-2);
-        panelParam.setMargins(0,dp(25),0,dp(22));
-        root.addView(panel,panelParam);
-        state=text("READY TO RECORD",12,GREEN,true);
-        state.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.addView(state);
-        timer=text("00:00",58,WHITE,true);
+        TextView title=text("Capture it.\nKeep it close.",33,TEXT,true);
+        title.setLineSpacing(dp(1),1f);
+        root.addView(title,margins(-1,-2,0,dp(29),0,0));
+        TextView intro=text("Record moments, organize audio and stay in control.",14,MUTED,false);
+        root.addView(intro,margins(-1,-2,0,dp(8),0,0));
+
+        LinearLayout hero=vertical();
+        hero.setPadding(dp(20),dp(18),dp(20),dp(22));
+        hero.setBackground(gradient(new int[]{0xFF193F46,0xFF143147,0xFF0F2239},25));
+        root.addView(hero,margins(-1,-2,0,25,0,0));
+        LinearLayout heroHeader=horizontal();
+        status=text("●  READY TO RECORD",12,MINT,true);
+        status.setLetterSpacing(0.07f);
+        heroHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        badge=chip("MIC",MINT,0xFF22544D);
+        heroHeader.addView(badge);
+        hero.addView(heroHeader);
+        timer=text("00:00",54,TEXT,true);
         timer.setGravity(Gravity.CENTER);
-        timer.setPadding(0,dp(8),0,dp(8));
-        panel.addView(timer);
-        mainButton=button("Start recording",GREEN,BACK);
-        panel.addView(mainButton);
-        mainButton.setOnClickListener(v->{
-            if(recorder!=null) stopRecording(true);
-            else askToRecord();
+        timer.setLetterSpacing(0.02f);
+        hero.addView(timer,margins(-1,-2,0,18,0,0));
+        wave=new WaveView(this);
+        hero.addView(wave,margins(-1,dp(62),0,8,0,15));
+        recordButton=button("●   Start recording",MINT,0xFF062A22);
+        hero.addView(recordButton,new LinearLayout.LayoutParams(-1,dp(57)));
+        recordButton.setOnClickListener(v->{
+            if(RecordingService.recording) {
+                RecordingService.end(this);
+                handler.postDelayed(()->{syncRecorderUi();loadFiles();},350);
+            } else {
+                pendingCall=false;
+                ensureMicrophone();
+            }
         });
-        TextView limit=text("Microphone only — not automatic cellular call recording.",12,GRAY,false);
-        limit.setGravity(Gravity.CENTER);
-        limit.setPadding(0,dp(14),0,0);
-        panel.addView(limit);
-        LinearLayout header=new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(header);
-        TextView libraryTitle=text("Your recordings",19,WHITE,true);
-        header.addView(libraryTitle,new LinearLayout.LayoutParams(0,-2,1));
-        count=text("0 files",12,GRAY,false);
-        header.addView(count);
-        items=new LinearLayout(this);
-        items.setOrientation(LinearLayout.VERTICAL);
-        root.addView(items);
-        refresh();
+        TextView note=text("Microphone capture · Device-only storage · No uploads",11,MUTED,false);
+        note.setGravity(Gravity.CENTER);
+        hero.addView(note,margins(-1,-2,0,13,0,0));
+
+        LinearLayout assistant=vertical();
+        assistant.setPadding(dp(18),dp(19),dp(18),dp(19));
+        assistant.setBackground(shape(PANEL,23));
+        root.addView(assistant,margins(-1,-2,0,12,0,0));
+        LinearLayout assistantHeader=horizontal();
+        LinearLayout assistantLabel=vertical();
+        assistantLabel.addView(text("Call assistant",19,TEXT,true));
+        assistantLabel.addView(text("Show a Record prompt during calls",12,MUTED,false),
+                margins(-1,-2,0,5,0,0));
+        assistantHeader.addView(assistantLabel,new LinearLayout.LayoutParams(0,-2,1));
+        callSwitch=new Switch(this);
+        callSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(MINT));
+        assistantHeader.addView(callSwitch);
+        assistant.addView(assistantHeader);
+        TextView callNotice=text("Incoming and outgoing cellular calls can trigger an opt-in popup. Recording captures the microphone only; the other caller's voice may be absent.",12,0xFFC2D4DE,false);
+        callNotice.setLineSpacing(dp(3),1f);
+        assistant.addView(callNotice,margins(-1,-2,0,14,0,0));
+        LinearLayout tags=horizontal();
+        tags.addView(chip("INCOMING",MINT,0xFF214743));
+        tags.addView(chip("OUTGOING",BLUE,0xFF19394D),margins(-2,-2,8,0,0,0));
+        assistant.addView(tags,margins(-1,-2,0,12,0,0));
+        overlayButton=button("Enable popup over other apps",0xFF2C535A,TEXT);
+        assistant.addView(overlayButton,margins(-1,dp(48),0,16,0,0));
+        overlayButton.setOnClickListener(v->{
+            Intent i=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:"+getPackageName()));
+            try{startActivity(i);}catch(Exception e){
+                Toast.makeText(this,"Open Android Settings > Apps > Display over other apps",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        overlayHint=text("Requires 'Display over other apps' and Phone permission",11,MUTED,false);
+        assistant.addView(overlayHint,margins(-1,-2,0,8,0,0));
+        callSwitch.setOnCheckedChangeListener((v,checked)->{
+            if(refreshingSwitch)return;
+            if(checked)showCallDisclosure();
+            else {
+                getSharedPreferences(CallStateReceiver.PREFS,MODE_PRIVATE).edit()
+                        .putBoolean(CallStateReceiver.ENABLED,false).apply();
+                CallStateReceiver.CallPrompt.hide(this);
+                syncPermissions();
+            }
+        });
+
+        LinearLayout listHeader=horizontal();
+        TextView libraryTitle=text("Your recordings",20,TEXT,true);
+        listHeader.addView(libraryTitle,new LinearLayout.LayoutParams(0,-2,1));
+        fileCount=chip("0 FILES",MUTED,SURFACE);
+        listHeader.addView(fileCount);
+        root.addView(listHeader,margins(-1,-2,0,29,0,5));
+        files=vertical();root.addView(files);
+        TextView foot=text("Your audio stays on this device until you choose to share it. Respect recording consent and local law.",11,0xFF859DB0,false);
+        foot.setGravity(Gravity.CENTER);
+        foot.setLineSpacing(dp(3),1f);
+        root.addView(foot,margins(-1,-2,4,27,4,0));
     }
-    private TextView text(String s,int size,int col,boolean bold){
-        TextView t=new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(col);
-        if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        return t;
+    private void showCallDisclosure(){
+        new AlertDialog.Builder(this)
+            .setTitle("Enable call assistant?")
+            .setMessage("Call Recorderr will detect ringing and active calls to show an optional Record prompt. It does not read your contacts, phone numbers or call logs. Recording uses the microphone and may not include the other caller's voice. Please obtain any legally required consent.")
+            .setPositiveButton("Enable",(d,w)->{
+                if(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                        ==PackageManager.PERMISSION_GRANTED)enableCallPrompts();
+                else requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE},PHONE_REQ);
+            })
+            .setNegativeButton("Cancel",(d,w)->syncPermissions())
+            .show();
     }
-    private LinearLayout box(){
-        LinearLayout b=new LinearLayout(this);
-        b.setOrientation(LinearLayout.VERTICAL);
-        b.setPadding(dp(20),dp(21),dp(20),dp(21));
-        GradientDrawable bg=new GradientDrawable();
-        bg.setColor(PANEL);bg.setCornerRadius(dp(22));
-        b.setBackground(bg);return b;
+    private void enableCallPrompts(){
+        getSharedPreferences(CallStateReceiver.PREFS,MODE_PRIVATE).edit()
+                .putBoolean(CallStateReceiver.ENABLED,true).apply();
+        syncPermissions();
+        if(Build.VERSION.SDK_INT>=33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                !=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIF_REQ);
     }
-    private Button button(String s,int bg,int fg){
-        Button b=new Button(this);
-        b.setText(s);b.setTextSize(14);
-        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        b.setTextColor(fg);
-        GradientDrawable d=new GradientDrawable();
-        d.setColor(bg);d.setCornerRadius(dp(13));
-        b.setBackground(d);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));
-        p.setMargins(0,dp(6),0,0);
-        b.setLayoutParams(p);return b;
+    private void syncPermissions(){
+        if(callSwitch==null)return;
+        boolean on=getSharedPreferences(CallStateReceiver.PREFS,MODE_PRIVATE)
+                .getBoolean(CallStateReceiver.ENABLED,false);
+        refreshingSwitch=true;callSwitch.setChecked(on);refreshingSwitch=false;
+        boolean overlay=Build.VERSION.SDK_INT>=23 && Settings.canDrawOverlays(this);
+        overlayButton.setText(overlay?"✓  Popup permission enabled":"Allow popup over other apps");
+        overlayButton.setBackground(shape(overlay?0xFF215B4C:0xFF30546D,14));
+        overlayHint.setText(on
+            ? (overlay ? "Call popup enabled · Android may hide overlays over the dialer"
+                       : "Turn on overlay permission for the automatic popup")
+            : "Enable Call assistant above to detect incoming/outgoing calls");
     }
-    private void askToRecord(){
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) startRecording();
-        else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},55);
-    }
-    @Override public void onRequestPermissionsResult(int r,String[] perms,int[] grants){
-        super.onRequestPermissionsResult(r,perms,grants);
-        if(r==55){
-            if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)startRecording();
-            else toast("Microphone permission is required.");
+    private void recordFromCall(){
+        if(!pendingCall)return;
+        if(RecordingService.recording) {
+            pendingCall=false;
+            Toast.makeText(this,"Recording already in progress",Toast.LENGTH_SHORT).show();
+            return;
         }
+        ensureMicrophone();
     }
-    private File dir(){
-        File f=new File(getFilesDir(),"recordings");
-        if(!f.isDirectory()&&!f.mkdirs())throw new IllegalStateException("Cannot make recordings directory");
-        return f;
+    private void ensureMicrophone(){
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            ==PackageManager.PERMISSION_GRANTED)startRecording();
+        else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_REQ);
     }
     private void startRecording(){
+        if(RecordingService.recording)return;
+        boolean call=pendingCall;pendingCall=false;
         stopPlayback();
-        try{
-            activeFile=new File(dir(),"REC_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".m4a");
-            recorder=Build.VERSION.SDK_INT>=31?new MediaRecorder(this):new MediaRecorder();
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioEncodingBitRate(128000);
-            recorder.setAudioSamplingRate(44100);
-            recorder.setOutputFile(activeFile.getAbsolutePath());
-            recorder.prepare();
-            recorder.start();
-            started=SystemClock.elapsedRealtime();
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            mainButton.setText("Stop & save");
-            mainButton.setBackgroundTintList(ColorStateList.valueOf(RED));
-            state.setText("● RECORDING");
-            state.setTextColor(RED);
-            handler.post(tick);
-        }catch(Exception ex){
-            if(recorder!=null){try{recorder.reset();}catch(Exception ignored){} recorder.release();recorder=null;}
-            if(activeFile!=null)activeFile.delete();
-            activeFile=null;
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            toast("Microphone recording unavailable on this device.");
+        RecordingService.begin(this,call);
+        handler.postDelayed(()->{
+            syncRecorderUi();
+            if(call && RecordingService.recording)moveTaskToBack(true);
+        },600);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
+        super.onRequestPermissionsResult(code,permissions,result);
+        boolean granted=result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED;
+        if(code==MIC_REQ){
+            if(granted)startRecording();
+            else {pendingCall=false;Toast.makeText(this,"Microphone permission is needed",
+                    Toast.LENGTH_LONG).show();}
+        }else if(code==PHONE_REQ){
+            if(granted)enableCallPrompts();
+            else {syncPermissions();Toast.makeText(this,"Call detection permission declined",
+                    Toast.LENGTH_LONG).show();}
+        }else if(code==NOTIF_REQ){
+            if(!granted)Toast.makeText(this,
+                    "Without notifications, only permitted overlays may appear.",
+                    Toast.LENGTH_LONG).show();
         }
     }
-    private void stopRecording(boolean keep){
-        if(recorder==null)return;
-        handler.removeCallbacks(tick);
-        boolean saved=false;
-        try{recorder.stop();saved=true;}catch(RuntimeException ex){saved=false;}
-        try{recorder.reset();}catch(Exception ignored){}
-        recorder.release();recorder=null;
-        if((!keep||!saved)&&activeFile!=null)activeFile.delete();
-        activeFile=null;
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        mainButton.setText("Start recording");
-        mainButton.setBackgroundTintList(ColorStateList.valueOf(GREEN));
-        state.setText("READY TO RECORD");
-        state.setTextColor(GREEN);
-        timer.setText("00:00");
-        if(keep)toast(saved?"Recording saved":"Recording was too short to save");
-        refresh();
+    private void syncRecorderUi(){
+        if(recordButton==null)return;
+        boolean on=RecordingService.recording;
+        status.setText(on?"●  RECORDING IN PROGRESS":"●  READY TO RECORD");
+        status.setTextColor(on?RED:MINT);
+        recordButton.setText(on?"■   Stop & save recording":"●   Start recording");
+        recordButton.setBackground(shape(on?RED:MINT,14));
+        badge.setText(on?"LIVE":"MIC");
+        wave.setActive(on);
     }
-    private static String duration(long s){
-        return String.format(Locale.US,"%02d:%02d",s/60,s%60);
+    private static String format(long sec){
+        return String.format(Locale.US,"%02d:%02d",sec/60,sec%60);
     }
-    private void refresh(){
-        items.removeAllViews();
-        File[] list=dir().listFiles((d,name)->name.endsWith(".m4a"));
+    private File dir(){
+        File d=new File(getFilesDir(),"recordings");
+        if(!d.isDirectory())d.mkdirs();return d;
+    }
+    private void loadFiles(){
+        if(files==null)return;
+        files.removeAllViews();
+        File[] list=dir().listFiles((d,n)->n.endsWith(".m4a"));
         if(list==null)list=new File[0];
         Arrays.sort(list,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
-        count.setText(list.length+" files");
+        fileCount.setText(list.length+" FILE"+(list.length==1?"":"S"));
         if(list.length==0){
-            TextView empty=text("No recordings yet. Tap Start recording to create one.",14,GRAY,false);
-            empty.setPadding(0,dp(26),0,0);items.addView(empty);return;
+            LinearLayout empty=vertical();
+            empty.setPadding(dp(16),dp(26),dp(16),dp(26));
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackground(shape(PANEL,20));
+            TextView icon=text("◉",35,MINT,true);icon.setGravity(Gravity.CENTER);
+            empty.addView(icon);
+            TextView heading=text("Nothing recorded yet",16,TEXT,true);
+            heading.setGravity(Gravity.CENTER);empty.addView(heading,margins(-1,-2,0,7,0,0));
+            TextView hint=text("Your recordings will appear here, ready to play and share.",12,MUTED,false);
+            hint.setGravity(Gravity.CENTER);empty.addView(hint,margins(-1,-2,4,6,4,0));
+            files.addView(empty,margins(-1,-2,0,9,0,0));return;
         }
-        for(File file:list)addItem(file);
+        for(File file:list)addRecording(file);
     }
-    private void addItem(File file){
-        LinearLayout card=box();
-        card.setPadding(dp(16),dp(15),dp(16),dp(15));
-        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);
-        cp.setMargins(0,dp(12),0,0);
-        items.addView(card,cp);
-        TextView name=text(file.getName(),13,WHITE,true);
-        name.setMaxLines(2);card.addView(name);
-        String date=new SimpleDateFormat("dd MMM yyyy • hh:mm a",Locale.getDefault()).format(new Date(file.lastModified()));
-        TextView meta=text(date+"   ·   "+Math.max(1,file.length()/1024)+" KB",12,GRAY,false);
-        meta.setPadding(0,dp(5),0,dp(8));card.addView(meta);
-        LinearLayout actions=new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);card.addView(actions);
-        Button play=smallButton("Play",GREEN,BACK);
-        actions.addView(play,new LinearLayout.LayoutParams(0,dp(42),1));
-        play.setOnClickListener(v->play(file));
-        Button share=smallButton("Share",Color.rgb(65,83,109),WHITE);
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,dp(42),1);
-        sp.setMargins(dp(7),0,dp(7),0);actions.addView(share,sp);
-        share.setOnClickListener(v->share(file));
-        Button delete=smallButton("Delete",Color.rgb(90,45,57),WHITE);
-        actions.addView(delete,new LinearLayout.LayoutParams(0,dp(42),1));
+    private String durationOf(File f){
+        MediaMetadataRetriever r=new MediaMetadataRetriever();
+        try{
+            r.setDataSource(f.getAbsolutePath());
+            String ms=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if(ms!=null)return format(Long.parseLong(ms)/1000);
+        }catch(Exception ignored){}finally{try{r.release();}catch(Exception ignored){}}
+        return "--:--";
+    }
+    private void addRecording(File f){
+        LinearLayout card=vertical();
+        card.setPadding(dp(15),dp(15),dp(15),dp(15));
+        card.setBackground(shape(PANEL,20));
+        files.addView(card,margins(-1,-2,0,10,0,0));
+        LinearLayout info=horizontal();
+        TextView glyph=text("♫",24,MINT,true);
+        glyph.setGravity(Gravity.CENTER);
+        glyph.setBackground(shape(0xFF22504B,14));
+        info.addView(glyph,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        LinearLayout details=vertical();
+        boolean call=f.getName().startsWith("CALL_");
+        TextView name=text(call?"Call microphone audio":"Voice recording",15,TEXT,true);
+        details.addView(name);
+        String stamp=new SimpleDateFormat("dd MMM yyyy · hh:mm a",
+                Locale.getDefault()).format(new Date(f.lastModified()));
+        TextView meta=text(stamp+"  ·  "+durationOf(f),11,MUTED,false);
+        details.addView(meta,margins(-1,-2,0,6,0,0));
+        info.addView(details,margins(0,-2,12,0,0,0));
+        ((LinearLayout.LayoutParams)details.getLayoutParams()).weight=1;
+        card.addView(info);
+        LinearLayout actions=horizontal();
+        card.addView(actions,margins(-1,-2,0,13,0,0));
+        Button play=button(f.equals(playing)?"■ Stop":"▶ Play",0xFF235246,MINT);
+        actions.addView(play,new LinearLayout.LayoutParams(0,dp(43),1));
+        play.setOnClickListener(v->{
+            if(f.equals(playing)){stopPlayback();loadFiles();}
+            else playFile(f);
+        });
+        Button share=button("↗ Share",SURFACE,TEXT);
+        actions.addView(share,margins(0,dp(43),7,0,0,0));
+        ((LinearLayout.LayoutParams)share.getLayoutParams()).weight=1;
+        share.setOnClickListener(v->shareFile(f));
+        Button delete=button("Delete",0xFF3A2838,0xFFFFB8C2);
+        actions.addView(delete,margins(0,dp(43),7,0,0,0));
+        ((LinearLayout.LayoutParams)delete.getLayoutParams()).weight=1;
         delete.setOnClickListener(v->new AlertDialog.Builder(this)
-            .setTitle("Delete recording?")
-            .setMessage("This action cannot be undone.")
-            .setNegativeButton("Cancel",null)
-            .setPositiveButton("Delete",(d,w)->{if(file.equals(playingFile))stopPlayback();if(!file.delete())toast("Unable to delete file.");refresh();})
-            .show());
+                .setTitle("Delete recording?")
+                .setMessage("This audio file will be permanently removed.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Delete",(d,w)->{
+                    if(f.equals(playing))stopPlayback();
+                    if(!f.delete())Toast.makeText(this,"Could not delete file",
+                            Toast.LENGTH_SHORT).show();
+                    loadFiles();
+                }).show());
     }
-    private Button smallButton(String s,int bg,int fg){
-        Button b=new Button(this);b.setText(s);b.setTextSize(12);
-        b.setTextColor(fg);b.setPadding(0,0,0,0);
-        GradientDrawable d=new GradientDrawable();d.setColor(bg);d.setCornerRadius(dp(10));
-        b.setBackground(d);return b;
-    }
-    private void play(File f){
-        if(f.equals(playingFile)){stopPlayback();toast("Stopped playback");return;}
+    private void playFile(File f){
         stopPlayback();
         try{
             player=new MediaPlayer();
             player.setDataSource(f.getAbsolutePath());
-            player.setOnCompletionListener(p->stopPlayback());
-            player.prepare();player.start();playingFile=f;
-            toast("Playing recording");
-        }catch(Exception e){stopPlayback();toast("Cannot play recording");}
+            player.setOnCompletionListener(mp->{stopPlayback();loadFiles();});
+            player.prepare();player.start();playing=f;loadFiles();
+        }catch(Exception e){
+            stopPlayback();Toast.makeText(this,"Cannot play this file",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
-    private void share(File f){
+    private void shareFile(File f){
         try{
             Uri uri=FileProvider.getUriForFile(this,"com.callrecorderr.app.files",f);
-            Intent send=new Intent(Intent.ACTION_SEND);
-            send.setType("audio/mp4");
-            send.putExtra(Intent.EXTRA_STREAM,uri);
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send,"Share recording"));
-        }catch(Exception ex){toast("Sharing unavailable");}
+            Intent i=new Intent(Intent.ACTION_SEND);
+            i.setType("audio/mp4");i.putExtra(Intent.EXTRA_STREAM,uri);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i,"Share recording"));
+        }catch(Exception ex){
+            Toast.makeText(this,"Sharing unavailable",Toast.LENGTH_SHORT).show();
+        }
     }
     private void stopPlayback(){
         if(player!=null){try{player.stop();}catch(Exception ignored){}player.release();}
-        player=null;playingFile=null;
-    }
-    private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
-    @Override protected void onStop(){
-        super.onStop();
-        if(recorder!=null)stopRecording(true);
-        stopPlayback();
+        player=null;playing=null;
     }
     @Override protected void onDestroy(){
-        handler.removeCallbacks(tick);
-        stopPlayback();
-        super.onDestroy();
+        handler.removeCallbacks(refreshClock);stopPlayback();super.onDestroy();
+    }
+
+    private static final class WaveView extends View {
+        private final Paint p=new Paint(3);
+        private boolean active;
+        WaveView(Context c){super(c);}
+        void setActive(boolean v){if(active!=v){active=v;invalidate();}}
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            float w=getWidth(),h=getHeight();
+            int bars=37;
+            float spacing=w/(bars+0.4f);
+            float now=SystemClock.uptimeMillis()/180.0f;
+            float radius=Math.max(2,spacing*0.22f);
+            for(int i=0;i<bars;i++){
+                double env=Math.pow(Math.max(0,1-Math.abs(i-(bars-1)*0.5) / (bars*0.55)),1.4);
+                double pulse=active ? 0.24+0.76*Math.abs(Math.sin(now*0.75+i*0.50))
+                                    :0.30+0.50*Math.abs(Math.sin(i*.31));
+                float amplitude=(float)(7+env*pulse*(h-10));
+                float x=i*spacing+spacing/2;
+                p.setColor(active ? 0xFF55EBC2 : (i%3==0?0xFF2C8D85:0xFF3DBFA3));
+                canvas.drawRoundRect(x-radius,(h-amplitude)/2,x+radius,(h+amplitude)/2,
+                        radius,radius,p);
+            }
+            if(active)postInvalidateDelayed(75);
+        }
     }
 }
