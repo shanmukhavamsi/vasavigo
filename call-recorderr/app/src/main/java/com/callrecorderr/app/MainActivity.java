@@ -15,6 +15,9 @@ import android.view.*;
 import android.widget.*;
 import androidx.core.content.FileProvider;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -22,7 +25,7 @@ import java.util.Locale;
 
 public final class MainActivity extends Activity {
     public static final String ACTION_VOICE_FROM_CALL_POPUP = "com.callrecorderr.app.VOICE_FROM_CALL_POPUP";
-    private static final int MIC_REQ=71, PHONE_REQ=72, NOTIF_REQ=73;
+    private static final int MIC_REQ=71, PHONE_REQ=72, NOTIF_REQ=73, PICK_AUDIO_REQ=74;
     private static final int BG=0xFF071322, PANEL=0xFF13263A, SURFACE=0xFF1C3348;
     private static final int TEXT=0xFFF5FEFC, MUTED=0xFFA9BFCC, MINT=0xFF4BE5B2;
     private static final int BLUE=0xFF52B8ED, RED=0xFFFF657E;
@@ -102,6 +105,11 @@ public final class MainActivity extends Activity {
             pendingVoiceFromPopup=true;
             intent.setAction(null);
             handler.postDelayed(this::recordVoiceFromPopup,150);
+        } else if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())
+                && intent.getType()!=null && intent.getType().startsWith("audio/")) {
+            Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if(uri!=null) importAudio(uri);
+            intent.setAction(null);
         }
     }
     @Override protected void onResume(){
@@ -262,6 +270,19 @@ public final class MainActivity extends Activity {
         fileCount=chip("0 FILES",MUTED,SURFACE);
         listHeader.addView(fileCount);
         root.addView(listHeader,margins(-1,-2,0,29,0,5));
+        TextView nativeHelp=text("For clear audio from both people: tap Record in Phone by Google while connected. Then share the saved call into Call Recorderr, or import it below.",12,MUTED,false);
+        nativeHelp.setLineSpacing(dp(3),1f);
+        root.addView(nativeHelp,margins(-1,-2,0,11,0,0));
+        Button importButton=button("↓  Import Phone recording",0xFF235246,MINT);
+        root.addView(importButton,margins(-1,dp(49),0,12,0,9));
+        importButton.setOnClickListener(v->{
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("audio/*");
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try{startActivityForResult(pick,PICK_AUDIO_REQ);}
+            catch(Exception ex){Toast.makeText(this,"No audio file picker available",Toast.LENGTH_LONG).show();}
+        });
         files=vertical();root.addView(files);
         TextView foot=text("Your audio stays on this device until you choose to share it. Respect recording consent and local law.",11,0xFF859DB0,false);
         foot.setGravity(Gravity.CENTER);
@@ -414,7 +435,10 @@ public final class MainActivity extends Activity {
     private void loadFiles(){
         if(files==null)return;
         files.removeAllViews();
-        File[] list=dir().listFiles((d,n)->n.endsWith(".m4a"));
+        File[] list=dir().listFiles((d,n)->
+                n.endsWith(".m4a")||n.endsWith(".mp3")||n.endsWith(".wav")
+                ||n.endsWith(".ogg")||n.endsWith(".3gp")||n.endsWith(".flac")
+                ||n.endsWith(".aac"));
         if(list==null)list=new File[0];
         Arrays.sort(list,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         fileCount.setText(list.length+" FILE"+(list.length==1?"":"S"));
@@ -454,7 +478,8 @@ public final class MainActivity extends Activity {
         info.addView(glyph,new LinearLayout.LayoutParams(dp(46),dp(46)));
         LinearLayout details=vertical();
         boolean call=f.getName().startsWith("CALL_");
-        TextView name=text(call?"Call microphone audio":"Voice recording",15,TEXT,true);
+        boolean imported=f.getName().startsWith("IMPORTED_");
+        TextView name=text(imported?"Imported Phone recording":call?"Call microphone audio":"Voice recording",15,TEXT,true);
         details.addView(name);
         String stamp=new SimpleDateFormat("dd MMM yyyy · hh:mm a",
                 Locale.getDefault()).format(new Date(f.lastModified()));
@@ -514,12 +539,81 @@ public final class MainActivity extends Activity {
         try{
             Uri uri=FileProvider.getUriForFile(this,"com.callrecorderr.app.files",f);
             Intent i=new Intent(Intent.ACTION_SEND);
-            i.setType("audio/mp4");i.putExtra(Intent.EXTRA_STREAM,uri);
+            String lower=f.getName().toLowerCase(Locale.US);
+            String mime=lower.endsWith(".mp3")?"audio/mpeg":
+                    lower.endsWith(".wav")?"audio/wav":
+                    lower.endsWith(".ogg")?"audio/ogg":
+                    lower.endsWith(".flac")?"audio/flac":
+                    lower.endsWith(".aac")?"audio/aac":
+                    lower.endsWith(".3gp")?"audio/3gpp":"audio/mp4";
+            i.setType(mime);i.putExtra(Intent.EXTRA_STREAM,uri);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i,"Share recording"));
         }catch(Exception ex){
             Toast.makeText(this,"Sharing unavailable",Toast.LENGTH_SHORT).show();
         }
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==PICK_AUDIO_REQ && resultCode==RESULT_OK &&
+                data!=null && data.getData()!=null){
+            importAudio(data.getData());
+        }
+    }
+    private String extensionForType(String mime){
+        if(mime==null)return ".m4a";
+        switch(mime.toLowerCase(Locale.US)){
+            case "audio/mpeg": case "audio/mp3": return ".mp3";
+            case "audio/wav": case "audio/x-wav": case "audio/wave": return ".wav";
+            case "audio/ogg": case "application/ogg": return ".ogg";
+            case "audio/3gpp": return ".3gp";
+            case "audio/flac": case "audio/x-flac": return ".flac";
+            case "audio/aac": return ".aac";
+            default: return ".m4a";
+        }
+    }
+    private void importAudio(Uri uri){
+        if(uri==null || !"content".equalsIgnoreCase(uri.getScheme())){
+            Toast.makeText(this,"Choose a recording from Files or the Phone share sheet",Toast.LENGTH_LONG).show();
+            return;
+        }
+        String mime=getContentResolver().getType(uri);
+        if(mime!=null&&!mime.startsWith("audio/")&&!mime.equals("application/ogg")){
+            Toast.makeText(this,"Please choose an audio recording",Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String ext=extensionForType(mime);
+        Toast.makeText(this,"Importing audio into Call Recorderr…",Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            File target=null;
+            try {
+                String stamp=new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",
+                        Locale.US).format(new Date());
+                target=new File(dir(),"IMPORTED_"+stamp+ext);
+                long total=0;
+                try(InputStream in=getContentResolver().openInputStream(uri);
+                    OutputStream out=new FileOutputStream(target)){
+                    if(in==null)throw new java.io.IOException("Cannot open recording");
+                    byte[] data=new byte[65536];
+                    int n;
+                    while((n=in.read(data))!=-1){
+                        total+=n;
+                        if(total>250L*1024L*1024L)
+                            throw new java.io.IOException("Recording exceeds 250 MB");
+                        out.write(data,0,n);
+                    }
+                }
+                if(total<64)throw new java.io.IOException("Empty audio file");
+                runOnUiThread(()->{
+                    Toast.makeText(this,"Recording imported",Toast.LENGTH_SHORT).show();
+                    loadFiles();
+                });
+            }catch(Exception ex){
+                if(target!=null)target.delete();
+                runOnUiThread(()->Toast.makeText(this,
+                        "Import failed: "+ex.getMessage(),Toast.LENGTH_LONG).show());
+            }
+        }).start();
     }
     private void stopPlayback(){
         if(player!=null){try{player.stop();}catch(Exception ignored){}player.release();}
