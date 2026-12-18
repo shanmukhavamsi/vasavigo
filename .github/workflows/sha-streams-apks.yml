@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          FILE_ID="19eQRNOjMed36GGQh1UYAs2P9rk-GwAJW"
+          FILE_ID="16ez5-XUwm55IW5ivvy2GpsqS4gKbIb1w"
           curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${FILE_ID}" -o /tmp/sha_streams_source.zip
           if ! unzip -t /tmp/sha_streams_source.zip >/dev/null 2>&1; then
             curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${FILE_ID}&export=download&confirm=t" -o /tmp/sha_streams_source.zip
