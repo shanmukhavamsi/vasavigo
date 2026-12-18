@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
     }
     private Button button(String s,int bg,int fg){
         Button b=new Button(this);
-        b.setText(s);b.setTextAllCaps(false);b.setTextSize(14);
+        b.setText(s);b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         b.setTextColor(fg);
         GradientDrawable d=new GradientDrawable();
@@ -257,7 +257,7 @@ public class MainActivity extends Activity {
             .show());
     }
     private Button smallButton(String s,int bg,int fg){
-        Button b=new Button(this);b.setText(s);b.setTextAllCaps(false);b.setTextSize(12);
+        Button b=new Button(this);b.setText(s);b.setTextSize(12);
         b.setTextColor(fg);b.setPadding(0,0,0,0);
         GradientDrawable d=new GradientDrawable();d.setColor(bg);d.setCornerRadius(dp(10));
         b.setBackground(d);return b;
