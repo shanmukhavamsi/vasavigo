@@ -50,7 +50,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
         } else if (TelephonyManager.EXTRA_STATE_IDLE.equals(state)) {
             prefs.edit().putBoolean("saw_incoming", false).apply();
             CallPrompt.hide(context);
-            if (RecordingService.recording && RecordingService.callRecording)
+            if (RecordingService.recording && RecordingService.stopWhenCallEnds)
                 RecordingService.end(context);
         }
     }
@@ -83,7 +83,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
                     ctx.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
             if (!prefs.getBoolean(ENABLED,false))return;
             String heading = incoming ? "Incoming / active call" : "Outgoing / active call";
-            String desc = "Tap to open voice recorder. Android may mute the mic during calls.";
+            String desc = "Tap to start voice note. Stops when call ends; mic may be muted.";
             NotificationManager nm =
                     (NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,
