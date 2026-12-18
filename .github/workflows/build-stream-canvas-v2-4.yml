@@ -1,8 +1,8 @@
-name: Build Stream Canvas v2.4 Viewer playback fix
+name: Build Stream Canvas v2.5 Viewer playback fix
 on:
   push:
     branches:
-      - stream-canvas-v2-4-playback-fix
+      - stream-canvas-v2-5-playback-fix
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ID="1238AkiB638puxwK356xcFn0iM0kmoTK5"
+          ID="1spxF4NUHLmqbNLFrAiPMKoNejKmRWObL"
           curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${ID}" -o /tmp/project.zip
           if ! unzip -t /tmp/project.zip >/dev/null 2>&1; then
             curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t" -o /tmp/project.zip
@@ -40,13 +40,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Compile Stream Canvas Viewer v2.4
+      - name: Compile Stream Canvas Viewer v2.5
         working-directory: sha_streams
         run: gradle :viewer:assembleDebug --no-daemon --stacktrace
       - name: Upload corrected APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stream_Canvas_Viewer_v2.4_APK
+          name: Stream_Canvas_Viewer_v2.5_APK
           path: sha_streams/viewer/build/outputs/apk/debug/viewer-debug.apk
           retention-days: 30
           if-no-files-found: error
