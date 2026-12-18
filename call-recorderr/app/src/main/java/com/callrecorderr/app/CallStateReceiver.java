@@ -29,14 +29,24 @@ public final class CallStateReceiver extends BroadcastReceiver {
         if (!prefs.getBoolean(ENABLED, false)) return;
         String state = intent.getStringExtra(TelephonyManager.EXTRA_STATE);
         if (state == null) return;
-        if (state.equals(prefs.getString("last_phone_state", ""))) return;
-        prefs.edit().putString("last_phone_state", state).apply();
+        long now = System.currentTimeMillis();
+        String previous = prefs.getString("last_phone_state", "");
+        long previousTime = prefs.getLong("last_event_time", 0L);
+        // Double broadcasts can occur with multi-SIM / call-log privilege. Suppress
+        // only immediate duplicates, not the next real call after process death.
+        if (state.equals(previous) && now - previousTime < 900L) return;
+        prefs.edit().putString("last_phone_state", state)
+                .putLong("last_event_time", now)
+                .putString("last_call_event", state)
+                .apply();
         if (TelephonyManager.EXTRA_STATE_RINGING.equals(state)) {
             prefs.edit().putBoolean("saw_incoming", true).apply();
             CallPrompt.show(context, true);
         } else if (TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)) {
-            if (!prefs.getBoolean("saw_incoming", false))
-                CallPrompt.show(context, false);
+            // Dialers can suppress the ringing overlay. Offer another opportunity
+            // once the call is connected, for incoming *and* outgoing calls.
+            if (!RecordingService.recording)
+                CallPrompt.show(context, prefs.getBoolean("saw_incoming", false));
         } else if (TelephonyManager.EXTRA_STATE_IDLE.equals(state)) {
             prefs.edit().putBoolean("saw_incoming", false).apply();
             CallPrompt.hide(context);
@@ -46,7 +56,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
     }
 
     public static final class CallPrompt {
-        private static final String CHANNEL = "call_prompts";
+        private static final String CHANNEL = "call_prompts_v2_1";
         private static final int NOTIFICATION_ID = 4202;
         private static View overlay;
         private static WindowManager window;
@@ -69,9 +79,10 @@ public final class CallStateReceiver extends BroadcastReceiver {
                           Intent.FLAG_ACTIVITY_CLEAR_TOP);
         }
         public static void show(Context ctx, boolean incoming) {
-            if (!ctx.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
-                    .getBoolean(ENABLED,false))return;
-            String heading = incoming ? "Incoming call" : "Outgoing / active call";
+            android.content.SharedPreferences prefs =
+                    ctx.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
+            if (!prefs.getBoolean(ENABLED,false))return;
+            String heading = incoming ? "Incoming / active call" : "Outgoing / active call";
             String desc = "Tap Record to capture microphone audio";
             NotificationManager nm =
                     (NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -80,6 +91,8 @@ public final class CallStateReceiver extends BroadcastReceiver {
             boolean notifications = Build.VERSION.SDK_INT < 33 ||
                     ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                     == PackageManager.PERMISSION_GRANTED;
+            prefs.edit().putString("last_popup_result",
+                    notifications ? "Notification allowed" : "Notifications blocked").apply();
             if (notifications) {
                 PendingIntent open=PendingIntent.getActivity(ctx,99,recordingIntent(ctx),
                         PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -94,7 +107,12 @@ public final class CallStateReceiver extends BroadcastReceiver {
                         .build();
                 nm.notify(NOTIFICATION_ID,n);
             }
-            if (Build.VERSION.SDK_INT < 23 || !Settings.canDrawOverlays(ctx)) return;
+            if (Build.VERSION.SDK_INT < 23 || !Settings.canDrawOverlays(ctx)) {
+                prefs.edit().putString("last_popup_result",
+                    notifications ? "Notification posted; floating window permission missing" :
+                            "No popup: allow notifications or Display over other apps").apply();
+                return;
+            }
             try {
                 hideOverlay();
                 window=(WindowManager)ctx.getApplicationContext()
@@ -152,9 +170,12 @@ public final class CallStateReceiver extends BroadcastReceiver {
                 lp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
                 lp.y=dp(ctx,54);
                 window.addView(overlay,lp);
+                prefs.edit().putString("last_popup_result", "Floating window shown").apply();
             } catch (Exception error) {
                 overlay=null;window=null;
-                // Notifications remain available when overlays are blocked by the dialer/OEM.
+                prefs.edit().putString("last_popup_result",
+                    "Floating window blocked by Android / phone dialer").apply();
+                // The notification is an alternative entry point if Android allows it.
             }
         }
         private static void hideOverlay() {
