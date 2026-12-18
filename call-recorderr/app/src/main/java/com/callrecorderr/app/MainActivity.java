@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT=0xFFF5FEFC, MUTED=0xFFA9BFCC, MINT=0xFF4BE5B2;
     private static final int BLUE=0xFF52B8ED, RED=0xFFFF657E;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private TextView timer,status,badge,fileCount,overlayHint,callDiagnostics;
+    private TextView timer,status,badge,fileCount,overlayHint,callDiagnostics,audioHealth;
     private Button recordButton,overlayButton;
     private Switch callSwitch;
     private LinearLayout files;
@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
                 timer.setText(format((SystemClock.elapsedRealtime()-RecordingService.startedAt)/1000));
             }else timer.setText("00:00");
             wave.setActive(on);
+            updateAudioHealth();
             if(on!=wasRecording){
                 wasRecording=on;syncRecorderUi();loadFiles();
             }
@@ -176,6 +177,11 @@ public final class MainActivity extends Activity {
         TextView note=text("Microphone capture · Device-only storage · No uploads",11,MUTED,false);
         note.setGravity(Gravity.CENTER);
         hero.addView(note,margins(-1,-2,0,13,0,0));
+        audioHealth = text("Sound check: record your voice for 10 seconds outside a call.", 12, 0xFFCCE6E8, false);
+        audioHealth.setLineSpacing(dp(3),1f);
+        audioHealth.setPadding(dp(12),dp(10),dp(12),dp(10));
+        audioHealth.setBackground(shape(0xFF133741,12));
+        hero.addView(audioHealth,margins(-1,-2,0,13,0,0));
 
         LinearLayout assistant=vertical();
         assistant.setPadding(dp(18),dp(19),dp(18),dp(19));
@@ -191,7 +197,7 @@ public final class MainActivity extends Activity {
         callSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(MINT));
         assistantHeader.addView(callSwitch);
         assistant.addView(assistantHeader);
-        TextView callNotice=text("Incoming and outgoing cellular calls can trigger an opt-in popup. Recording captures the microphone only; the other caller's voice may be absent.",12,0xFFC2D4DE,false);
+        TextView callNotice=text("Incoming and outgoing calls can show a Record prompt. Android may mute our microphone during cellular calls and save a silent file. Two-way call audio is not accessible to this app. Use your Phone app's built-in call recorder, if available.",12,0xFFC2D4DE,false);
         callNotice.setLineSpacing(dp(3),1f);
         assistant.addView(callNotice,margins(-1,-2,0,14,0,0));
         LinearLayout tags=horizontal();
@@ -366,6 +372,28 @@ public final class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
     }
+    private void updateAudioHealth(){
+        if(audioHealth==null)return;
+        if(RecordingService.recording){
+            int samples=RecordingService.audioSamples;
+            int heard=RecordingService.signalSamples;
+            if(samples<4){
+                audioHealth.setText("Checking real microphone input…");
+                audioHealth.setTextColor(MUTED);
+            } else if(heard>0){
+                audioHealth.setText("✓  Microphone sound detected. This does not verify the other caller's voice.");
+                audioHealth.setTextColor(MINT);
+            } else {
+                audioHealth.setText("⚠  No microphone sound detected. The saved recording may be silent. If you are on a call, Android may be blocking audio.");
+                audioHealth.setTextColor(RED);
+            }
+        } else {
+            String last=getSharedPreferences("audio_diagnostics",MODE_PRIVATE)
+                    .getString("latest","Record yourself for 10 seconds outside a call to test audio.");
+            audioHealth.setText("Audio check: "+last);
+            audioHealth.setTextColor(last.startsWith("No sound")?RED:MUTED);
+        }
+    }
     private void syncRecorderUi(){
         if(recordButton==null)return;
         boolean on=RecordingService.recording;
@@ -435,6 +463,13 @@ public final class MainActivity extends Activity {
         info.addView(details,margins(0,-2,12,0,0,0));
         ((LinearLayout.LayoutParams)details.getLayoutParams()).weight=1;
         card.addView(info);
+        String finding=getSharedPreferences("audio_diagnostics",MODE_PRIVATE)
+                .getString(f.getName(), "");
+        if(!finding.isEmpty()){
+            TextView indicator=text(finding,11,finding.startsWith("No sound")?RED:MUTED,false);
+            indicator.setLineSpacing(dp(3),1f);
+            card.addView(indicator,margins(-1,-2,0,11,0,0));
+        }
         LinearLayout actions=horizontal();
         card.addView(actions,margins(-1,-2,0,13,0,0));
         Button play=button(f.equals(playing)?"■ Stop":"▶ Play",0xFF235246,MINT);
@@ -458,6 +493,8 @@ public final class MainActivity extends Activity {
                     if(f.equals(playing))stopPlayback();
                     if(!f.delete())Toast.makeText(this,"Could not delete file",
                             Toast.LENGTH_SHORT).show();
+                    getSharedPreferences("audio_diagnostics",MODE_PRIVATE).edit()
+                            .remove(f.getName()).apply();
                     loadFiles();
                 }).show());
     }
