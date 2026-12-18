@@ -8,7 +8,10 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
+import android.media.AudioAttributes;
 import android.net.Uri;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -18,6 +21,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -438,7 +442,8 @@ public final class MainActivity extends Activity {
         File[] list=dir().listFiles((d,n)->
                 n.endsWith(".m4a")||n.endsWith(".mp3")||n.endsWith(".wav")
                 ||n.endsWith(".ogg")||n.endsWith(".3gp")||n.endsWith(".flac")
-                ||n.endsWith(".aac"));
+                ||n.endsWith(".aac")||n.endsWith(".amr")||n.endsWith(".opus")
+                ||n.endsWith(".webm")||n.endsWith(".oga")||n.endsWith(".3gpp"));
         if(list==null)list=new File[0];
         Arrays.sort(list,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
         fileCount.setText(list.length+" FILE"+(list.length==1?"":"S"));
@@ -459,8 +464,10 @@ public final class MainActivity extends Activity {
     }
     private String durationOf(File f){
         MediaMetadataRetriever r=new MediaMetadataRetriever();
-        try{
-            r.setDataSource(f.getAbsolutePath());
+        try(FileInputStream audio=new FileInputStream(f)){
+            // An absolute path to a private file may be inaccessible to the
+            // system media process. Use an already-open seekable descriptor.
+            r.setDataSource(audio.getFD());
             String ms=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             if(ms!=null)return format(Long.parseLong(ms)/1000);
         }catch(Exception ignored){}finally{try{r.release();}catch(Exception ignored){}}
@@ -525,28 +532,91 @@ public final class MainActivity extends Activity {
     }
     private void playFile(File f){
         stopPlayback();
+        if(!f.isFile()||!f.canRead()||f.length()<64){
+            playbackError(f,"The saved file is empty or incomplete.");
+            return;
+        }
         try{
-            player=new MediaPlayer();
-            player.setDataSource(f.getAbsolutePath());
-            player.setOnCompletionListener(mp->{stopPlayback();loadFiles();});
-            player.prepare();player.start();playing=f;loadFiles();
+            MediaPlayer mp=new MediaPlayer();
+            player=mp;
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            // Android may open local pathname sources from a different process.
+            // Using a private file descriptor fixes that access problem.
+            try(FileInputStream stream=new FileInputStream(f)){
+                mp.setDataSource(stream.getFD());
+            }
+            mp.setOnCompletionListener(done->{
+                if(player==done){stopPlayback();loadFiles();}
+            });
+            mp.setOnPreparedListener(prepared->{
+                if(player!=prepared)return;
+                try{
+                    prepared.start();
+                    playing=f;
+                    loadFiles();
+                }catch(Exception e){
+                    if(player==prepared)stopPlayback();
+                    playbackError(f,"The device could not start audio playback.");
+                }
+            });
+            mp.setOnErrorListener((failed,what,extra)->{
+                if(player==failed){
+                    stopPlayback();
+                    loadFiles();
+                    playbackError(f,"The device could not decode this audio (error "+what+"/"+extra+").");
+                }
+                return true;
+            });
+            mp.prepareAsync();
         }catch(Exception e){
-            stopPlayback();Toast.makeText(this,"Cannot play this file",
-                    Toast.LENGTH_SHORT).show();
+            stopPlayback();
+            playbackError(f,e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()));
+        }
+    }
+    private void playbackError(File f,String reason){
+        String size=f.isFile()?String.format(Locale.US,"%.1f KB",f.length()/1024.0):"missing";
+        new AlertDialog.Builder(this)
+            .setTitle("Can't play this recording")
+            .setMessage(reason+"\n\nFile: "+f.getName()+"\nSize: "+size+
+                "\n\nTry an external audio player. If that cannot play it either, "
+                +"the recording may be corrupt, unsupported or contain no valid audio. "
+                +"A file that captured silence cannot be repaired into missing speech.")
+            .setNegativeButton("Close",null)
+            .setPositiveButton("Open in another player",(d,w)->openExternal(f))
+            .show();
+    }
+    private String mimeForFile(File f){
+        String n=f.getName().toLowerCase(Locale.US);
+        if(n.endsWith(".mp3"))return "audio/mpeg";
+        if(n.endsWith(".wav"))return "audio/wav";
+        if(n.endsWith(".ogg")||n.endsWith(".oga")||n.endsWith(".opus"))return "audio/ogg";
+        if(n.endsWith(".flac"))return "audio/flac";
+        if(n.endsWith(".aac"))return "audio/aac";
+        if(n.endsWith(".3gp")||n.endsWith(".3gpp"))return "audio/3gpp";
+        if(n.endsWith(".amr"))return "audio/amr";
+        if(n.endsWith(".webm"))return "audio/webm";
+        return "audio/mp4";
+    }
+    private void openExternal(File f){
+        try{
+            Uri uri=FileProvider.getUriForFile(this,"com.callrecorderr.app.files",f);
+            Intent i=new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri,mimeForFile(f));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i,"Choose audio player"));
+        }catch(Exception ex){
+            Toast.makeText(this,"No compatible audio player found. You can Share the file instead.",
+                    Toast.LENGTH_LONG).show();
         }
     }
     private void shareFile(File f){
         try{
             Uri uri=FileProvider.getUriForFile(this,"com.callrecorderr.app.files",f);
             Intent i=new Intent(Intent.ACTION_SEND);
-            String lower=f.getName().toLowerCase(Locale.US);
-            String mime=lower.endsWith(".mp3")?"audio/mpeg":
-                    lower.endsWith(".wav")?"audio/wav":
-                    lower.endsWith(".ogg")?"audio/ogg":
-                    lower.endsWith(".flac")?"audio/flac":
-                    lower.endsWith(".aac")?"audio/aac":
-                    lower.endsWith(".3gp")?"audio/3gpp":"audio/mp4";
-            i.setType(mime);i.putExtra(Intent.EXTRA_STREAM,uri);
+            i.setType(mimeForFile(f));i.putExtra(Intent.EXTRA_STREAM,uri);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i,"Share recording"));
         }catch(Exception ex){
@@ -564,13 +634,51 @@ public final class MainActivity extends Activity {
         if(mime==null)return ".m4a";
         switch(mime.toLowerCase(Locale.US)){
             case "audio/mpeg": case "audio/mp3": return ".mp3";
-            case "audio/wav": case "audio/x-wav": case "audio/wave": return ".wav";
-            case "audio/ogg": case "application/ogg": return ".ogg";
-            case "audio/3gpp": return ".3gp";
+            case "audio/wav": case "audio/x-wav": case "audio/wave":
+            case "audio/vnd.wave": return ".wav";
+            case "audio/ogg": case "audio/opus": case "application/ogg": return ".ogg";
+            case "audio/3gpp": case "audio/3gpp2": return ".3gp";
+            case "audio/amr": case "audio/amr-wb": return ".amr";
             case "audio/flac": case "audio/x-flac": return ".flac";
-            case "audio/aac": return ".aac";
+            case "audio/aac": case "audio/aacp": return ".aac";
+            case "audio/webm": return ".webm";
             default: return ".m4a";
         }
+    }
+    private String extensionForUri(Uri uri,String mime){
+        try(Cursor c=getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null && c.moveToFirst()){
+                int index=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if(index>=0){
+                    String name=c.getString(index);
+                    if(name!=null){
+                        String lower=name.toLowerCase(Locale.US);
+                        String[] extensions={".m4a",".mp4",".mp3",".wav",".ogg",
+                                ".oga",".opus",".flac",".aac",".amr",".3gp",".3gpp",".webm"};
+                        for(String ext:extensions)if(lower.endsWith(ext))return ext;
+                    }
+                }
+            }
+        }catch(Exception ignored){}
+        return extensionForType(mime);
+    }
+    private String extensionFromHeader(File f,String suggested){
+        byte[] header=new byte[16];
+        int n;
+        try(FileInputStream in=new FileInputStream(f)){n=in.read(header);}
+        catch(Exception e){return suggested;}
+        if(n>=8){
+            String four=new String(header,0,4,java.nio.charset.StandardCharsets.US_ASCII);
+            if(four.equals("RIFF"))return ".wav";
+            if(four.equals("OggS"))return ".ogg";
+            if(four.equals("fLaC"))return ".flac";
+            if(four.equals("ID3"))return ".mp3";
+            if(four.equals("#!AM"))return ".amr";
+            String marker=new String(header,4,4,java.nio.charset.StandardCharsets.US_ASCII);
+            if(marker.equals("ftyp"))return ".m4a";
+        }
+        return suggested;
     }
     private void importAudio(Uri uri){
         if(uri==null || !"content".equalsIgnoreCase(uri.getScheme())){
@@ -578,11 +686,12 @@ public final class MainActivity extends Activity {
             return;
         }
         String mime=getContentResolver().getType(uri);
-        if(mime!=null&&!mime.startsWith("audio/")&&!mime.equals("application/ogg")){
+        if(mime!=null&&!mime.startsWith("audio/")&&!mime.equals("application/ogg")
+                &&!mime.equals("application/octet-stream")){
             Toast.makeText(this,"Please choose an audio recording",Toast.LENGTH_LONG).show();
             return;
         }
-        final String ext=extensionForType(mime);
+        final String ext=extensionForUri(uri,mime);
         Toast.makeText(this,"Importing audio into Call Recorderr…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
             File target=null;
@@ -604,6 +713,12 @@ public final class MainActivity extends Activity {
                     }
                 }
                 if(total<64)throw new java.io.IOException("Empty audio file");
+                String detected=extensionFromHeader(target,ext);
+                if(!detected.equals(ext)){
+                    File actual=new File(dir(),target.getName().substring(0,
+                            target.getName().lastIndexOf('.'))+detected);
+                    if(target.renameTo(actual))target=actual;
+                }
                 runOnUiThread(()->{
                     Toast.makeText(this,"Recording imported",Toast.LENGTH_SHORT).show();
                     loadFiles();
