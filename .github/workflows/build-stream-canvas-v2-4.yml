@@ -1,0 +1,52 @@
+name: Build Stream Canvas v2.4 Viewer playback fix
+on:
+  push:
+    branches:
+      - stream-canvas-v2-4-playback-fix
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download corrected Android source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ID="1238AkiB638puxwK356xcFn0iM0kmoTK5"
+          curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${ID}" -o /tmp/project.zip
+          if ! unzip -t /tmp/project.zip >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t" -o /tmp/project.zip
+          fi
+          unzip -t /tmp/project.zip >/dev/null
+          unzip -q /tmp/project.zip -d .
+          test -f sha_streams/viewer/src/main/java/com/shastreams/viewer/PlayerActivity.java
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK API 35
+        shell: bash
+        run: |
+          set -e
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile Stream Canvas Viewer v2.4
+        working-directory: sha_streams
+        run: gradle :viewer:assembleDebug --no-daemon --stacktrace
+      - name: Upload corrected APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stream_Canvas_Viewer_v2.4_APK
+          path: sha_streams/viewer/build/outputs/apk/debug/viewer-debug.apk
+          retention-days: 30
+          if-no-files-found: error
