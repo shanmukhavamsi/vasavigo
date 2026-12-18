@@ -197,7 +197,7 @@ public final class MainActivity extends Activity {
         callSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(MINT));
         assistantHeader.addView(callSwitch);
         assistant.addView(assistantHeader);
-        TextView callNotice=text("Incoming and outgoing calls can show a Voice Recorder prompt. Tapping it starts a regular microphone voice note (REC_ file); you manually stop it. Android may mute microphone input during cellular calls, leaving a silent voice note. This is not two-way call recording.",12,0xFFC2D4DE,false);
+        TextView callNotice=text("Incoming and outgoing calls can show a Voice Recorder prompt. Tapping it starts a regular microphone voice note (REC_ file); it auto-stops when the call ends. Android may mute microphone input during cellular calls, leaving a silent voice note. This is not two-way call recording.",12,0xFFC2D4DE,false);
         callNotice.setLineSpacing(dp(3),1f);
         assistant.addView(callNotice,margins(-1,-2,0,14,0,0));
         LinearLayout tags=horizontal();
@@ -347,11 +347,12 @@ public final class MainActivity extends Activity {
     }
     private void startRecording(){
         if(RecordingService.recording)return;
+        boolean launchedFromCallPopup = pendingVoiceFromPopup;
         pendingVoiceFromPopup=false;
         stopPlayback();
-        // Same ordinary voice note mode whether launched from a popup or manually.
-        // Never request protected telephony audio.
-        RecordingService.begin(this,false);
+        // Use the normal microphone voice-note mode for all recordings.
+        // Only popup-initiated voice notes are stopped when the phone goes idle.
+        RecordingService.begin(this,false,launchedFromCallPopup);
         handler.postDelayed(this::syncRecorderUi,600);
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
