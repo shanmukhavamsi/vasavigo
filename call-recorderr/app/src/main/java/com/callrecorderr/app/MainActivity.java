@@ -673,7 +673,7 @@ public final class MainActivity extends Activity {
             if(four.equals("RIFF"))return ".wav";
             if(four.equals("OggS"))return ".ogg";
             if(four.equals("fLaC"))return ".flac";
-            if(four.equals("ID3"))return ".mp3";
+            if(four.startsWith("ID3"))return ".mp3";
             if(four.equals("#!AM"))return ".amr";
             String marker=new String(header,4,4,java.nio.charset.StandardCharsets.US_ASCII);
             if(marker.equals("ftyp"))return ".m4a";
