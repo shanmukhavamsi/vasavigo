@@ -1,0 +1,43 @@
+name: Inspect Stream Canvas v2.3 sources
+on:
+  push:
+    branches:
+      - stream-canvas-v2-4-playback-fix
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get user-provided Viewer APK from Drive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ID="1EqU2WsEtOI2ViF50L2TkcWRnsZXzu3ZX"
+          curl -fL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${ID}" -o viewer.apk
+          if ! unzip -t viewer.apk >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t" -o viewer.apk
+          fi
+          unzip -t viewer.apk >/dev/null
+      - name: Install JADX
+        shell: bash
+        run: |
+          curl -fL --retry 3 "https://github.com/skylot/jadx/releases/download/v1.5.3/jadx-1.5.3.zip" -o jadx.zip
+          unzip -q jadx.zip -d jadx
+      - name: Recover user application classes
+        shell: bash
+        run: |
+          mkdir -p out selective
+          ./jadx/bin/jadx --no-res -j 2 --show-bad-code -d out viewer.apk || true
+          cp -r out/sources/com/shastreams selective/ || true
+          find selective -type f | sort | head -45
+          test -f selective/viewer/PlayerActivity.java
+      - name: Publish recovered player source for analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: stream-canvas-v2-3-app-code
+          path: selective/**
+          retention-days: 7
