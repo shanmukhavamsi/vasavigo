@@ -1,0 +1,54 @@
+name: sha_streams — build admin + viewer APKs
+on:
+  push:
+    branches:
+      - sha-streams-apk-build-20261218
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out isolated build branch
+        uses: actions/checkout@v4
+      - name: Get sha_streams Android source from owner Drive folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE_ID="19eQRNOjMed36GGQh1UYAs2P9rk-GwAJW"
+          curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${FILE_ID}" -o /tmp/sha_streams_source.zip
+          if ! unzip -t /tmp/sha_streams_source.zip >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${FILE_ID}&export=download&confirm=t" -o /tmp/sha_streams_source.zip
+          fi
+          unzip -t /tmp/sha_streams_source.zip
+          unzip -q /tmp/sha_streams_source.zip -d .
+          test -f sha_streams/settings.gradle
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android 35 platform
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build both installable APKs
+        working-directory: sha_streams
+        run: gradle :admin:assembleDebug :viewer:assembleDebug --no-daemon --stacktrace
+      - name: Upload both APKs for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha_streams-admin-and-viewer-apks
+          path: |
+            sha_streams/admin/build/outputs/apk/debug/admin-debug.apk
+            sha_streams/viewer/build/outputs/apk/debug/viewer-debug.apk
+          retention-days: 30
+          if-no-files-found: error
