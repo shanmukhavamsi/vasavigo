@@ -1,8 +1,8 @@
-name: Build Stream Canvas v2.6 professional controls + rotation
+name: Build sha streams v2.7 elegant player UI
 on:
   push:
     branches:
-      - stream-canvas-v2-6-pro-controls-rotate
+      - sha-streams-v2-7-elegant-player-ui
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ID="1B2dLGBEsIwO8C3E_sW4SBocsd-gyxJjR"
+          ID="1su6zzv6kd4wjHk3kdHiCm_YvUmX-6z1X"
           curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${ID}" -o /tmp/project.zip
           if ! unzip -t /tmp/project.zip >/dev/null 2>&1; then
             curl -fsSL --retry 3 -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t" -o /tmp/project.zip
@@ -51,13 +51,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Compile Stream Canvas Viewer v2.6
+      - name: Compile sha streams Viewer v2.7
         working-directory: sha_streams
         run: gradle :viewer:assembleDebug --no-daemon --stacktrace
       - name: Upload corrected APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stream_Canvas_Viewer_v2.6_APK
+          name: sha_streams_Viewer_v2.7_Elegant_UI_APK
           path: sha_streams/viewer/build/outputs/apk/debug/viewer-debug.apk
           retention-days: 30
           if-no-files-found: error
