@@ -34,7 +34,7 @@ jobs:
           ./jadx/bin/jadx --no-res -j 2 --show-bad-code -d out viewer.apk || true
           cp -r out/sources/com/shastreams selective/ || true
           find selective -type f | sort | head -45
-          test -f selective/viewer/PlayerActivity.java
+          test -f selective/shastreams/viewer/PlayerActivity.java
       - name: Publish recovered player source for analysis
         uses: actions/upload-artifact@v4
         with:
