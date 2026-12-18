@@ -74,7 +74,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
         }
         private static Intent recordingIntent(Context c) {
             return new Intent(c, MainActivity.class)
-                .setAction(MainActivity.ACTION_RECORD_FROM_CALL)
+                .setAction(MainActivity.ACTION_VOICE_FROM_CALL_POPUP)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP |
                           Intent.FLAG_ACTIVITY_CLEAR_TOP);
         }
@@ -83,11 +83,11 @@ public final class CallStateReceiver extends BroadcastReceiver {
                     ctx.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
             if (!prefs.getBoolean(ENABLED,false))return;
             String heading = incoming ? "Incoming / active call" : "Outgoing / active call";
-            String desc = "Tap Record to capture microphone audio";
+            String desc = "Tap to open voice recorder. Android may mute the mic during calls.";
             NotificationManager nm =
                     (NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,
-                    "Call recording prompts", NotificationManager.IMPORTANCE_HIGH));
+                    "Voice recorder prompts", NotificationManager.IMPORTANCE_HIGH));
             boolean notifications = Build.VERSION.SDK_INT < 33 ||
                     ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                     == PackageManager.PERMISSION_GRANTED;
@@ -103,7 +103,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
                         .setCategory(Notification.CATEGORY_REMINDER)
                         .setPriority(Notification.PRIORITY_HIGH)
                         .setContentIntent(open)
-                        .addAction(new Notification.Action.Builder(null,"Record",open).build())
+                        .addAction(new Notification.Action.Builder(null,"Voice recorder",open).build())
                         .build();
                 nm.notify(NOTIFICATION_ID,n);
             }
@@ -145,7 +145,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
                 wrap.addView(sub);
                 Button record=new Button(ctx);
                 record.setAllCaps(false);
-                record.setText("●  Record now");
+                record.setText("●  Start voice recorder");
                 record.setTextColor(0xFF09221D);
                 record.setTextSize(14);
                 record.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
