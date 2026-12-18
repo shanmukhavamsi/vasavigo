@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT=0xFFF5FEFC, MUTED=0xFFA9BFCC, MINT=0xFF4BE5B2;
     private static final int BLUE=0xFF52B8ED, RED=0xFFFF657E;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private TextView timer,status,badge,fileCount,overlayHint;
+    private TextView timer,status,badge,fileCount,overlayHint,callDiagnostics;
     private Button recordButton,overlayButton;
     private Switch callSwitch;
     private LinearLayout files;
@@ -210,6 +210,35 @@ public final class MainActivity extends Activity {
         });
         overlayHint=text("Requires 'Display over other apps' and Phone permission",11,MUTED,false);
         assistant.addView(overlayHint,margins(-1,-2,0,8,0,0));
+
+        Button testPopup=button("Test recording popup",0xFF285561,TEXT);
+        assistant.addView(testPopup,margins(-1,dp(48),0,15,0,0));
+        testPopup.setOnClickListener(v->{
+            boolean enabled=getSharedPreferences(CallStateReceiver.PREFS,MODE_PRIVATE)
+                    .getBoolean(CallStateReceiver.ENABLED,false);
+            if(!enabled){
+                new AlertDialog.Builder(this).setTitle("Enable Call assistant first")
+                    .setMessage("Turn on Call assistant, grant Phone permission, then test the popup.")
+                    .setPositiveButton("OK",(d,w)->{}).show();
+                return;
+            }
+            boolean overlayAllowed=Build.VERSION.SDK_INT>=23&&Settings.canDrawOverlays(this);
+            boolean canNotify=Build.VERSION.SDK_INT<33||
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        ==PackageManager.PERMISSION_GRANTED;
+            if(!overlayAllowed&&!canNotify){
+                Toast.makeText(this,"Allow popup access or notifications first",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            CallStateReceiver.CallPrompt.show(this,false);
+            handler.postDelayed(this::showCallDiagnostics,500);
+        });
+        callDiagnostics=text("",12,MUTED,false);
+        callDiagnostics.setLineSpacing(dp(4),1f);
+        callDiagnostics.setPadding(dp(12),dp(12),dp(12),dp(12));
+        callDiagnostics.setBackground(shape(0xFF102B40,12));
+        assistant.addView(callDiagnostics,margins(-1,-2,0,14,0,0));
         callSwitch.setOnCheckedChangeListener((v,checked)->{
             if(refreshingSwitch)return;
             if(checked)showCallDisclosure();
@@ -263,9 +292,38 @@ public final class MainActivity extends Activity {
         overlayButton.setText(overlay?"✓  Popup permission enabled":"Allow popup over other apps");
         overlayButton.setBackground(shape(overlay?0xFF215B4C:0xFF30546D,14));
         overlayHint.setText(on
-            ? (overlay ? "Call popup enabled · Android may hide overlays over the dialer"
-                       : "Turn on overlay permission for the automatic popup")
-            : "Enable Call assistant above to detect incoming/outgoing calls");
+            ? (overlay ? "Popup permission granted · the phone dialer may still block floating windows"
+                       : "Allow Display over other apps for floating prompts")
+            : "Enable Call assistant to detect incoming/outgoing calls");
+        showCallDiagnostics();
+    }
+    private void showCallDiagnostics(){
+        if(callDiagnostics==null)return;
+        android.content.SharedPreferences settings=
+                getSharedPreferences(CallStateReceiver.PREFS,MODE_PRIVATE);
+        boolean assistant=settings.getBoolean(CallStateReceiver.ENABLED,false);
+        boolean phone=checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                ==PackageManager.PERMISSION_GRANTED;
+        boolean overlay=Build.VERSION.SDK_INT>=23&&Settings.canDrawOverlays(this);
+        boolean notice=Build.VERSION.SDK_INT<33||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    ==PackageManager.PERMISSION_GRANTED;
+        String last=settings.getString("last_call_event","None");
+        long time=settings.getLong("last_event_time",0L);
+        if(time>0){
+            last += " · "+new SimpleDateFormat("dd MMM, hh:mm a",
+                    Locale.getDefault()).format(new Date(time));
+        }
+        String message="SETUP STATUS\n"
+                +(assistant?"✓":"×")+" Call assistant enabled\n"
+                +(phone?"✓":"×")+" Phone permission\n"
+                +(overlay?"✓":"×")+" Floating popup permission\n"
+                +(notice?"✓":"×")+" Notifications allowed\n"
+                +"Last phone event: "+last+"\n"
+                +"Last prompt: "+settings.getString("last_popup_result","Not attempted")+
+                "\n\nIf the test popup works but calls do not trigger it, check"
+                +" the phone's battery/background restrictions and dialer overlay policy.";
+        callDiagnostics.setText(message);
     }
     private void recordFromCall(){
         if(!pendingCall)return;
