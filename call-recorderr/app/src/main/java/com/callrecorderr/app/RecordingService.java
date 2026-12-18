@@ -16,8 +16,10 @@ public final class RecordingService extends Service {
     static final String ACTION_START = "com.callrecorderr.app.START_RECORD";
     static final String ACTION_STOP = "com.callrecorderr.app.STOP_RECORD";
     static final String EXTRA_CALL = "call";
+    static final String EXTRA_STOP_WHEN_CALL_ENDS = "stop_when_call_ends";
     public static volatile boolean recording = false;
     public static volatile boolean callRecording = false;
+    public static volatile boolean stopWhenCallEnds = false;
 
     public static volatile long startedAt = 0;
     // Monitors the actual input signal. Zero/low amplitudes can indicate muted
@@ -59,10 +61,11 @@ public final class RecordingService extends Service {
                 NotificationManager.IMPORTANCE_LOW));
     }
 
-    public static void begin(Activity activity, boolean call) {
+    public static void begin(Activity activity, boolean call, boolean stopOnCallEnd) {
         Intent intent = new Intent(activity, RecordingService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_CALL, call);
+        intent.putExtra(EXTRA_STOP_WHEN_CALL_ENDS, stopOnCallEnd);
         try { activity.startForegroundService(intent); }
         catch (Exception e) {
             android.widget.Toast.makeText(activity, "Android prevented recording from starting.",
@@ -86,6 +89,7 @@ public final class RecordingService extends Service {
         }
 
         callRecording = intent != null && intent.getBooleanExtra(EXTRA_CALL, false);
+        stopWhenCallEnds = intent != null && intent.getBooleanExtra(EXTRA_STOP_WHEN_CALL_ENDS, false);
         liveAmplitude = 0;
         audioSamples = 0;
         signalSamples = 0;
@@ -170,6 +174,7 @@ public final class RecordingService extends Service {
         currentFile = null;
         recording = false;
         callRecording = false;
+        stopWhenCallEnds = false;
         startedAt = 0;
     }
 
