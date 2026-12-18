@@ -83,7 +83,7 @@ public final class CallStateReceiver extends BroadcastReceiver {
                     ctx.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
             if (!prefs.getBoolean(ENABLED,false))return;
             String heading = incoming ? "Incoming / active call" : "Outgoing / active call";
-            String desc = "Tap to start voice note. Stops when call ends; mic may be muted.";
+            String desc = "Voice note may be muted in calls. Use Phone Record for both voices.";
             NotificationManager nm =
                     (NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,
