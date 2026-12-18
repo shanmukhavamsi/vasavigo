@@ -24,6 +24,17 @@ jobs:
           unzip -t /tmp/project.zip >/dev/null
           unzip -q /tmp/project.zip -d .
           test -f sha_streams/viewer/src/main/java/com/shastreams/viewer/PlayerActivity.java
+      - name: Prioritize Maven Central mirror to avoid upstream throttling
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('sha_streams/settings.gradle')
+          s = p.read_text()
+          s = s.replace("mavenCentral()", "maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral()")
+          p.write_text(s)
+          print(s)
+          PY
       - name: Java 17
         uses: actions/setup-java@v4
         with:
