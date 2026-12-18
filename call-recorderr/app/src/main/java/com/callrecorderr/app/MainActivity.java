@@ -21,7 +21,7 @@ import java.util.Date;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
-    public static final String ACTION_RECORD_FROM_CALL = "com.callrecorderr.app.RECORD_FROM_CALL";
+    public static final String ACTION_VOICE_FROM_CALL_POPUP = "com.callrecorderr.app.VOICE_FROM_CALL_POPUP";
     private static final int MIC_REQ=71, PHONE_REQ=72, NOTIF_REQ=73;
     private static final int BG=0xFF071322, PANEL=0xFF13263A, SURFACE=0xFF1C3348;
     private static final int TEXT=0xFFF5FEFC, MUTED=0xFFA9BFCC, MINT=0xFF4BE5B2;
@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private Switch callSwitch;
     private LinearLayout files;
     private WaveView wave;
-    private boolean pendingCall=false,refreshingSwitch=false,wasRecording=false;
+    private boolean pendingVoiceFromPopup=false,refreshingSwitch=false,wasRecording=false;
     private MediaPlayer player;
     private File playing;
     private final Runnable refreshClock = new Runnable(){
@@ -98,10 +98,10 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);setIntent(intent);onIntent(intent);
     }
     private void onIntent(Intent intent){
-        if(intent!=null && ACTION_RECORD_FROM_CALL.equals(intent.getAction())){
-            pendingCall=true;
+        if(intent!=null && ACTION_VOICE_FROM_CALL_POPUP.equals(intent.getAction())){
+            pendingVoiceFromPopup=true;
             intent.setAction(null);
-            handler.postDelayed(this::recordFromCall,150);
+            handler.postDelayed(this::recordVoiceFromPopup,150);
         }
     }
     @Override protected void onResume(){
@@ -170,7 +170,7 @@ public final class MainActivity extends Activity {
                 RecordingService.end(this);
                 handler.postDelayed(()->{syncRecorderUi();loadFiles();},350);
             } else {
-                pendingCall=false;
+                pendingVoiceFromPopup=false;
                 ensureMicrophone();
             }
         });
@@ -190,14 +190,14 @@ public final class MainActivity extends Activity {
         LinearLayout assistantHeader=horizontal();
         LinearLayout assistantLabel=vertical();
         assistantLabel.addView(text("Call assistant",19,TEXT,true));
-        assistantLabel.addView(text("Show a Record prompt during calls",12,MUTED,false),
+        assistantLabel.addView(text("Tap to start a voice note during calls",12,MUTED,false),
                 margins(-1,-2,0,5,0,0));
         assistantHeader.addView(assistantLabel,new LinearLayout.LayoutParams(0,-2,1));
         callSwitch=new Switch(this);
         callSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(MINT));
         assistantHeader.addView(callSwitch);
         assistant.addView(assistantHeader);
-        TextView callNotice=text("Incoming and outgoing calls can show a Record prompt. Android may mute our microphone during cellular calls and save a silent file. Two-way call audio is not accessible to this app. Use your Phone app's built-in call recorder, if available.",12,0xFFC2D4DE,false);
+        TextView callNotice=text("Incoming and outgoing calls can show a Voice Recorder prompt. Tapping it starts a regular microphone voice note (REC_ file); you manually stop it. Android may mute microphone input during cellular calls, leaving a silent voice note. This is not two-way call recording.",12,0xFFC2D4DE,false);
         callNotice.setLineSpacing(dp(3),1f);
         assistant.addView(callNotice,margins(-1,-2,0,14,0,0));
         LinearLayout tags=horizontal();
@@ -331,10 +331,10 @@ public final class MainActivity extends Activity {
                 +" the phone's battery/background restrictions and dialer overlay policy.";
         callDiagnostics.setText(message);
     }
-    private void recordFromCall(){
-        if(!pendingCall)return;
+    private void recordVoiceFromPopup(){
+        if(!pendingVoiceFromPopup)return;
         if(RecordingService.recording) {
-            pendingCall=false;
+            pendingVoiceFromPopup=false;
             Toast.makeText(this,"Recording already in progress",Toast.LENGTH_SHORT).show();
             return;
         }
@@ -347,20 +347,19 @@ public final class MainActivity extends Activity {
     }
     private void startRecording(){
         if(RecordingService.recording)return;
-        boolean call=pendingCall;pendingCall=false;
+        pendingVoiceFromPopup=false;
         stopPlayback();
-        RecordingService.begin(this,call);
-        handler.postDelayed(()->{
-            syncRecorderUi();
-            if(call && RecordingService.recording)moveTaskToBack(true);
-        },600);
+        // Same ordinary voice note mode whether launched from a popup or manually.
+        // Never request protected telephony audio.
+        RecordingService.begin(this,false);
+        handler.postDelayed(this::syncRecorderUi,600);
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
         super.onRequestPermissionsResult(code,permissions,result);
         boolean granted=result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED;
         if(code==MIC_REQ){
             if(granted)startRecording();
-            else {pendingCall=false;Toast.makeText(this,"Microphone permission is needed",
+            else {pendingVoiceFromPopup=false;Toast.makeText(this,"Microphone permission is needed",
                     Toast.LENGTH_LONG).show();}
         }else if(code==PHONE_REQ){
             if(granted)enableCallPrompts();
